@@ -32,9 +32,14 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 
 # vercel
 .vercel
+
+# local debug output from `npm run update-content` (not read by the app —
+# it uses Vercel's cache, not this file; see lib/getCachedContent.ts)
+/content/content.json
 
 # typescript
 *.tsbuildinfo
