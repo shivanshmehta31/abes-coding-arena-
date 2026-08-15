@@ -1,10 +1,13 @@
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { getAnthropicClient, isAIConfigured } from "./anthropicClient";
+import { generateStructured } from "./structuredCompletion";
+import { isAIConfigured } from "./groqClient";
 import { ValidationResultSchema } from "./schemas";
 import type { CodeSolutions } from "@/lib/types";
 
-const MODEL = "claude-opus-5";
-const MAX_TOKENS = 3000;
+// Deliberately a different model from generation (see generateSolution.ts) —
+// besides being a lighter, faster fit for a bounded classification task,
+// Groq's free tier rate-limits per model, so splitting generate/judge across
+// two models roughly doubles the effective token budget per minute.
+const JUDGE_MODEL = "openai/gpt-oss-20b";
 
 export interface JudgeInput {
   title: string;
@@ -56,20 +59,17 @@ export async function judgeSolutionQuality(input: JudgeInput): Promise<boolean> 
   if (!isAIConfigured()) return false;
 
   try {
-    const client = getAnthropicClient();
-    const response = await client.messages.parse({
-      model: MODEL,
-      max_tokens: MAX_TOKENS,
-      messages: [{ role: "user", content: buildJudgePrompt(input) }],
-      output_config: { format: zodOutputFormat(ValidationResultSchema) },
+    const verdict = await generateStructured({
+      model: JUDGE_MODEL,
+      prompt: buildJudgePrompt(input),
+      schema: ValidationResultSchema,
+      schemaName: "validation_result",
+      maxCompletionTokens: 800,
+      reasoningEffort: "low",
     });
 
-    if (response.stop_reason === "refusal" || !response.parsed_output) {
-      console.error(`[ai] Validation judge failed for "${input.title}": ${response.stop_reason}`);
-      return false;
-    }
+    if (!verdict) return false;
 
-    const verdict = response.parsed_output;
     const passed =
       verdict.addressesProblem &&
       verdict.explanationMatchesCode &&

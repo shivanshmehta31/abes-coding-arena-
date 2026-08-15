@@ -6,7 +6,7 @@ import type { Content, ContestEditorial } from "@/lib/types";
 // before the cron has ever run) — that's when this falls through to a live
 // buildContent() call including AI generation + validation. Warm requests
 // return in ms.
-export const maxDuration = 180;
+export const maxDuration = 90;
 
 const LOCKED_MESSAGE = "Solutions will be available after the contest ends.";
 

@@ -1,12 +1,19 @@
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { getAnthropicClient, isAIConfigured } from "./anthropicClient";
+import { generateStructured } from "./structuredCompletion";
+import { isAIConfigured } from "./groqClient";
 import { DailyProblemSolutionSchema, EditorialWriteupSchema } from "./schemas";
 import { staticCodeCheck, hasBigO } from "./staticChecks";
 import { judgeSolutionQuality } from "./validateSolution";
 import type { DailyProblemSolution, EditorialWriteup } from "@/lib/types";
 
-const MODEL = "claude-opus-5";
-const MAX_TOKENS = 8000;
+// Deliberately a different, larger model from the judge (see
+// validateSolution.ts) — code generation across three languages benefits
+// from the extra capability, and using a separate model doubles the
+// effective free-tier token budget per minute since limits are per-model.
+const GENERATE_MODEL = "openai/gpt-oss-120b";
+// Free tier caps this model at 8K tokens/minute total (prompt + reasoning +
+// completion). Keeping completions compact lets more problems get attempted
+// per run instead of one call alone exhausting the whole window.
+const MAX_COMPLETION_TOKENS = 3000;
 
 interface ProblemMeta {
   title: string;
@@ -36,7 +43,7 @@ Produce:
 - timeComplexity / spaceComplexity: the true Big-O complexity of the approach you describe.
 - code: correct, compilable, idiomatic solutions in Python, C++, and Java that all implement the exact same approach you described.
 
-Prioritize correctness and an optimal or near-optimal approach over cleverness.`;
+Prioritize correctness and an optimal or near-optimal approach over cleverness. Keep code compact — minimal comments, no boilerplate. Respond with JSON only.`;
 }
 
 function buildEditorialPrompt(problem: ProblemMeta): string {
@@ -50,7 +57,7 @@ Produce:
 - timeComplexity / spaceComplexity: the true Big-O complexity of the approach you describe.
 - code: correct, compilable, idiomatic solutions in Python, C++, and Java that all implement the exact same approach you described.
 
-Prioritize correctness and an optimal or near-optimal approach over cleverness.`;
+Prioritize correctness and an optimal or near-optimal approach over cleverness. Keep code compact — minimal comments, no boilerplate. Respond with JSON only.`;
 }
 
 export async function generateDailyProblemSolution(
@@ -59,20 +66,14 @@ export async function generateDailyProblemSolution(
   if (!isAIConfigured()) return null;
 
   try {
-    const client = getAnthropicClient();
-    const response = await client.messages.parse({
-      model: MODEL,
-      max_tokens: MAX_TOKENS,
-      messages: [{ role: "user", content: buildDailyProblemPrompt(problem) }],
-      output_config: { format: zodOutputFormat(DailyProblemSolutionSchema) },
+    const solution = await generateStructured({
+      model: GENERATE_MODEL,
+      prompt: buildDailyProblemPrompt(problem),
+      schema: DailyProblemSolutionSchema,
+      schemaName: "daily_problem_solution",
+      maxCompletionTokens: MAX_COMPLETION_TOKENS,
     });
-
-    if (response.stop_reason === "refusal" || !response.parsed_output) {
-      console.error(`[ai] Daily problem solution generation failed for "${problem.title}": ${response.stop_reason}`);
-      return null;
-    }
-
-    const solution = response.parsed_output;
+    if (!solution) return null;
 
     // Tier 1: fast, free, deterministic checks — skip the paid judge call if these fail.
     const basicValid =
@@ -119,20 +120,14 @@ export async function generateEditorialWriteup(
   if (!isAIConfigured()) return null;
 
   try {
-    const client = getAnthropicClient();
-    const response = await client.messages.parse({
-      model: MODEL,
-      max_tokens: MAX_TOKENS,
-      messages: [{ role: "user", content: buildEditorialPrompt(problem) }],
-      output_config: { format: zodOutputFormat(EditorialWriteupSchema) },
+    const writeupData = await generateStructured({
+      model: GENERATE_MODEL,
+      prompt: buildEditorialPrompt(problem),
+      schema: EditorialWriteupSchema,
+      schemaName: "editorial_writeup",
+      maxCompletionTokens: MAX_COMPLETION_TOKENS,
     });
-
-    if (response.stop_reason === "refusal" || !response.parsed_output) {
-      console.error(`[ai] Editorial writeup generation failed for "${problem.title}": ${response.stop_reason}`);
-      return null;
-    }
-
-    const writeupData = response.parsed_output;
+    if (!writeupData) return null;
 
     const basicValid =
       writeupData.explanation.trim().length > 20 &&

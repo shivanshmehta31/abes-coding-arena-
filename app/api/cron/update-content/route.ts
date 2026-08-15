@@ -2,10 +2,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import { revalidateTag } from "next/cache";
 import { CONTENT_CACHE_TAG, getCachedContent } from "@/lib/getCachedContent";
 
-// Re-warming the cache can fire up to ~5 problems through a generate-then-judge
-// pipeline (two sequential AI calls each) in parallel across problems. Still
-// well under Vercel's 300s default ceiling on Hobby/Pro with Fluid Compute.
-export const maxDuration = 180;
+// Re-warming the cache runs up to ~5 problems through a generate-then-judge
+// pipeline sequentially (see buildContent.ts) — Groq's free tier is
+// rate-limited per model, so calls fail fast (no blocking retry) rather than
+// queueing. Comfortable margin under Vercel's 300s default ceiling.
+export const maxDuration = 90;
 
 /**
  * Triggered by Vercel Cron once a day (see vercel.json). Expires the cached
