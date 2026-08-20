@@ -1,6 +1,7 @@
 import * as leetcode from "./leetcodeApi";
 import * as codechef from "./codechefApi";
 import { generateDailyProblemSolution, generateEditorialWriteup } from "./ai/generateSolution";
+import { cachedSolution } from "./ai/solutionCache";
 import type { Content, ContestEditorial, DailyProblem } from "./types";
 
 async function safely<T>(label: string, fn: () => Promise<T>, fallback: T): Promise<T> {
@@ -14,12 +15,15 @@ async function safely<T>(label: string, fn: () => Promise<T>, fallback: T): Prom
 
 async function attachDailyProblemSolution(problem: DailyProblem | null): Promise<DailyProblem | null> {
   if (!problem) return null;
-  const solution = await generateDailyProblemSolution({
-    title: problem.title,
-    difficulty: problem.difficulty,
-    topics: problem.topics,
-    url: problem.url,
-  });
+  const getSolution = cachedSolution(["daily-solution", problem.date, problem.title], () =>
+    generateDailyProblemSolution({
+      title: problem.title,
+      difficulty: problem.difficulty,
+      topics: problem.topics,
+      url: problem.url,
+    })
+  );
+  const solution = await getSolution();
   return { ...problem, solution };
 }
 
@@ -29,16 +33,24 @@ async function attachDailyProblemSolution(problem: DailyProblem | null): Promise
 // several thousand tokens. Firing multiple problems at once would blow
 // through that budget and start failing with 429s instead of gracefully
 // falling back to the "pending" state.
+//
+// Each problem is wrapped in cachedSolution so a success from an earlier run
+// is reused instantly instead of being regenerated — every retrigger's rate
+// limit budget goes toward problems that are still missing, not ones that
+// already succeeded.
 async function attachEditorialContent(editorial: ContestEditorial | null): Promise<ContestEditorial | null> {
   if (!editorial) return null;
   const problems: ContestEditorial["problems"] = [];
   for (const problem of editorial.problems) {
-    const content = await generateEditorialWriteup({
-      title: problem.title,
-      difficulty: problem.difficulty,
-      topics: problem.topics,
-      url: problem.url,
-    });
+    const getContent = cachedSolution(["editorial-solution", editorial.contest.id, problem.title], () =>
+      generateEditorialWriteup({
+        title: problem.title,
+        difficulty: problem.difficulty,
+        topics: problem.topics,
+        url: problem.url,
+      })
+    );
+    const content = await getContent();
     problems.push({ ...problem, content });
   }
   return { ...editorial, problems };
