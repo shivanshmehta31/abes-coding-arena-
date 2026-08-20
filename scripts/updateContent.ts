@@ -1,12 +1,13 @@
 import { writeFile } from "fs/promises";
 import path from "path";
-import { buildContent } from "../lib/buildContent";
+import { fetchRawContent, enrichContentWithAI } from "../lib/buildContent";
 
 const OUTPUT_PATH = path.join(process.cwd(), "content", "content.json");
 
 async function main() {
   console.log("[updateContent] Fetching live LeetCode + CodeChef data...");
-  const content = await buildContent();
+  const raw = await fetchRawContent();
+  const content = await enrichContentWithAI(raw);
 
   await writeFile(OUTPUT_PATH, JSON.stringify(content, null, 2) + "\n", "utf-8");
 

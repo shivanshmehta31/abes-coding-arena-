@@ -56,7 +56,15 @@ async function attachEditorialContent(editorial: ContestEditorial | null): Promi
   return { ...editorial, problems };
 }
 
-export async function buildContent(): Promise<Content> {
+// Data-fetching only — no AI. This is the part wrapped by the outer content
+// cache (see getCachedContent.ts). AI enrichment deliberately happens
+// *outside* that cache scope: unstable_cache bypasses its own cache read
+// whenever it's called while already nested inside another unstable_cache
+// (Next.js treats it like a fetch with no-store in that case), so calling
+// the per-problem cachedSolution() from in here would silently never hit —
+// every problem would re-generate on every single run regardless of a prior
+// success.
+export async function fetchRawContent(): Promise<Content> {
   const [dailyProblem, leetcodeContests, leetcodeEditorial, codechefContests] = await Promise.all([
     safely("LeetCode daily problem", leetcode.fetchDailyProblem, null),
     safely("LeetCode upcoming contests", leetcode.fetchUpcomingContests, []),
@@ -64,37 +72,47 @@ export async function buildContent(): Promise<Content> {
     safely("CodeChef contests", codechef.fetchContests, { upcoming: [], latestCompleted: null }),
   ]);
 
-  // AI generation is a no-op (returns null/unchanged) when GROQ_API_KEY isn't
-  // set. Sequential, not parallel — see attachEditorialContent above.
-  const dailyProblemWithSolution = await safely(
-    "AI daily problem solution",
-    () => attachDailyProblemSolution(dailyProblem),
-    dailyProblem
-  );
-  const leetcodeEditorialWithAI = await safely(
-    "AI LeetCode editorial content",
-    () => attachEditorialContent(leetcodeEditorial),
-    leetcodeEditorial
-  );
-  const codechefEditorialWithAI = await safely(
-    "AI CodeChef editorial content",
-    () => attachEditorialContent(codechefContests.latestCompleted),
-    codechefContests.latestCompleted
-  );
-
-  const solutions: ContestEditorial[] = [leetcodeEditorialWithAI, codechefEditorialWithAI].filter(
+  const solutions: ContestEditorial[] = [leetcodeEditorial, codechefContests.latestCompleted].filter(
     (entry): entry is ContestEditorial => entry !== null
   );
 
   return {
     lastUpdated: new Date().toISOString(),
     leetcode: {
-      dailyProblem: dailyProblemWithSolution,
+      dailyProblem,
       contests: leetcodeContests,
     },
     codechef: {
       contests: codechefContests.upcoming,
     },
+    solutions,
+  };
+}
+
+// Must be called outside of any unstable_cache scope (see fetchRawContent
+// above) so each problem's cachedSolution() persistence actually works.
+// AI generation is a no-op (returns null/unchanged) when GROQ_API_KEY isn't
+// set. Sequential, not parallel — see attachEditorialContent above.
+export async function enrichContentWithAI(content: Content): Promise<Content> {
+  const dailyProblemWithSolution = await safely(
+    "AI daily problem solution",
+    () => attachDailyProblemSolution(content.leetcode.dailyProblem),
+    content.leetcode.dailyProblem
+  );
+
+  const solutions: ContestEditorial[] = [];
+  for (const editorial of content.solutions) {
+    const withAI = await safely(
+      `AI editorial content for ${editorial.contest.name}`,
+      () => attachEditorialContent(editorial),
+      editorial
+    );
+    if (withAI) solutions.push(withAI);
+  }
+
+  return {
+    ...content,
+    leetcode: { ...content.leetcode, dailyProblem: dailyProblemWithSolution },
     solutions,
   };
 }
